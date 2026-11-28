@@ -28,6 +28,7 @@ section{display:flex;flex-direction:column;gap:16px}.dur button:disabled{opacity
  <div class="row dur" id="dur"><button data-m="30">30 min</button><button data-m="45">45 min</button><button data-m="60">60 min</button></div>
  <button class="big" id="bSit">Sėdžiu</button>
  <div class="row"><button class="sec hidden" id="bStop">Sustabdyti</button><button class="sec" id="bBreak">Pertrauka</button></div>
+ <div class="row dur" id="voice" aria-label="Balsas"><button data-v="f">👩 Balsas</button><button data-v="m">👨 Balsas</button><button data-v="off">🔇 Be balso</button></div>
  <p class="hint">Kad signalas tikrai suskambėtų, laikyk programėlę atidarytą</p>
 </section>
 <section id="vAlarm" class="hidden"><div class="card alarm"><div class="emo">⏰</div><div style="font-size:1.6rem;font-weight:600">Laikas pertraukai!</div></div>
@@ -43,9 +44,9 @@ const TEST=new URLSearchParams(location.search).has('test');
 const EX=[["🙆","Kaklo pakreipimai",30,"Lėtai lenk ausį prie peties, po 3 kartus į abi puses. Pečiai lieka nuleisti.","neck"],
 ["🔄","Pečių suktukai",20,"Suk pečius atgal dideliais lėtais apskritimais.","roll"],
 ["🤸","Mentės kartu",30,"Suspausk mentes, palaikyk 3 sekundes ir atleisk, 8 kartus.","blade"],
-["🪑","Atsistojimai",40,"10 pritūpimų arba atsistojimų nuo kėdės.","squat"],
+["🪑","Pritūpimai",40,"10 pritūpimų arba atsistojimų nuo kėdės.","squat"],
 ["🧱","Atsispaudimai nuo sienos",40,"10 atsispaudimų nuo sienos.","wall"],
-["🧍","Nugaros atsilenkimas stovint",20,"Rankos ant juosmens, švelniai atsilenk atgal, 5 kartus.","back"],
+["🧍","Nugaros atsilenkimai stovint",20,"Rankos ant juosmens, švelniai atsilenk atgal, 5 kartus.","back"],
 ["👀","Akių poilsis",20,"20 sekundžių žiūrėk į tolimą tašką pro langą.","eye"],
 ["🚶","Pasivaikščiojimas ir vanduo",30,"Pasivaikščiok po kambarį ir išgerk gurkšnį vandens.","walk"]];
 const $=id=>document.getElementById(id);
@@ -105,11 +106,22 @@ function show(v){if(v!=='vEx')stopAnim();['vHome','vAlarm','vEx','vDone'].forEac
 function audio(){ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();return ac}
 function beep(f=880,d=.15,v=.5,t0=0){try{const a=audio(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime+t0;o.type='square';o.frequency.value=f;
  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.01);g.gain.setValueAtTime(v,t+d-.02);g.gain.linearRampToValueAtTime(0,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.01)}catch(e){}}
+// ---- Balsas: įrašai groja per tą patį AudioContext (iOS jį atrakina pirmas paspaudimas) ----
+let voice=localStorage.getItem('pert_voice')||'f',vbuf={},vsrc=null,vseq=0;
+function renderVoice(){document.querySelectorAll('#voice button').forEach(b=>b.classList.toggle('on',b.dataset.v===voice))}
+$('voice').onclick=e=>{const v=e.target.closest('button');if(!v)return;voice=v.dataset.v;localStorage.setItem('pert_voice',voice);renderVoice();stopVoice();if(voice!=='off'){audio();loadVoice()}};
+function loadClip(k){const key=voice+'/'+k;if(!vbuf[key])vbuf[key]=fetch('audio/'+key+'.mp3').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()})
+ .then(b=>new Promise((ok,no)=>audio().decodeAudioData(b,ok,no))).catch(()=>{delete vbuf[key];return null});return vbuf[key]}
+function loadVoice(){if(voice==='off')return;['intro','outro',...EX.map(x=>x[4])].forEach(loadClip)}
+function stopVoice(){vseq++;if(vsrc){try{vsrc.stop()}catch(e){}vsrc=null}}
+async function say(...keys){stopVoice();if(voice==='off')return;const my=vseq;
+ for(const k of keys){const b=await loadClip(k);if(my!==vseq)return;if(!b)continue;
+  await new Promise(done=>{const s=audio().createBufferSource();s.buffer=b;s.connect(audio().destination);s.onended=done;vsrc=s;s.start()});if(my!==vseq)return}vsrc=null}
 async function wake(on){try{if(on&&'wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}else if(!on&&wl){await wl.release();wl=null}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(end||exEnd))wake(true)});
 function renderDur(){document.querySelectorAll('#dur button').forEach(b=>{b.classList.toggle('on',+b.dataset.m===mins);b.disabled=!!end});if(!end){$('tMain').textContent=fmt(total());$('pMain').style.width='0'}}
 $('dur').onclick=e=>{const m=+e.target.dataset.m;if(!m||end)return;mins=m;localStorage.setItem('pert_min',m);renderDur()};
-function startSit(sec){if(end)return;clearAuto();stopAlarm();audio();sitSec=sec||total();if('Notification' in window&&Notification.permission==='default')Notification.requestPermission();
+function startSit(sec){if(end)return;clearAuto();stopAlarm();stopVoice();audio();loadVoice();sitSec=sec||total();if('Notification' in window&&Notification.permission==='default')Notification.requestPermission();
  end=Date.now()+sitSec*1000;renderDur();wake(true);show('vHome');$('bStop').classList.remove('hidden');$('bSit').textContent='Sėdžiu…';$('stLbl').textContent='Iki pertraukos';
  clearInterval(tick);tick=setInterval(upd,250);upd()}
 function upd(){const left=(end-Date.now())/1000;$('tMain').textContent=fmt(left);$('pMain').style.width=(100*(1-left/sitSec))+'%';if(left<=0)fire()}
@@ -119,17 +131,17 @@ function fire(){stopSit();show('vAlarm');document.title='⏰ Pertrauka!';
  try{if('Notification' in window&&Notification.permission==='granted'){const o={body:'Laikas atsistoti ir pajudėti!',icon:'icon-192.png',vibrate:[400,150,400],requireInteraction:true,tag:'pert'};
   navigator.serviceWorker&&navigator.serviceWorker.controller?navigator.serviceWorker.ready.then(r=>r.showNotification('Pertrauka!',o)):new Notification('Pertrauka!',o)}}catch(e){}}
 function stopAlarm(){clearInterval(alarmInt);alarmInt=null;navigator.vibrate&&navigator.vibrate(0);document.title='Pertraukos'}
-function startBreak(){stopAlarm();stopSit();audio();wake(true);exI=0;showEx()}
+function startBreak(){stopAlarm();stopSit();audio();loadVoice();wake(true);exI=0;showEx()}
 function showEx(){if(exI>=EX.length){clearInterval(tick);exEnd=0;wake(false);[0,.2,.4].forEach((t,i)=>beep(660+i*220,.18,.5,t));finishBreak();return}
- const [e,t,s,d,k]=EX[exI];exDur=TEST?3:s;$('exN').textContent=`${e} Pratimas ${exI+1} iš ${EX.length} · ${s} s`;startAnim(k);$('exT').textContent=t;$('exD').textContent=d;
+ const [e,t,s,d,k]=EX[exI];exDur=TEST?3:s;$('exN').textContent=`${e} Pratimas ${exI+1} iš ${EX.length} · ${s} s`;startAnim(k);say(...(exI===0?['intro',k]:[k]));$('exT').textContent=t;$('exD').textContent=d;
  $('bNext').textContent=exI===EX.length-1?'Baigti':'Kitas';show('vEx');exEnd=Date.now()+exDur*1000;clearInterval(tick);tick=setInterval(updEx,250);updEx()}
 function updEx(){const left=(exEnd-Date.now())/1000;$('exTime').textContent=fmt(left);$('pEx').style.width=(100*(1-left/exDur))+'%';if(left<=0){clearInterval(tick);beep(880,.25,.6);navigator.vibrate&&navigator.vibrate(200);$('exTime').textContent='Atlikta ✓'}}
 function clearAuto(){clearInterval(auto);auto=null}
-function finishBreak(){clearInterval(tick);exEnd=0;show('vDone');let n=10;const lbl=()=>$('doneLbl').textContent=`Sėdėjimo laikmatis pasileis po ${n} s`;lbl();
+function finishBreak(){clearInterval(tick);exEnd=0;show('vDone');say('outro');let n=10;const lbl=()=>$('doneLbl').textContent=`Sėdėjimo laikmatis pasileis po ${n} s`;lbl();
  clearAuto();auto=setInterval(()=>{n--;if(n<=0){clearAuto();startSit()}else lbl()},1000)}
-function rest(){clearAuto();stopSit();wake(false);show('vHome')}
+function rest(){clearAuto();stopVoice();stopSit();wake(false);show('vHome')}
 function next(){beep(660,.12,.5);exI++;showEx()}
 $('bSit').onclick=()=>startSit();$('bStop').onclick=stopSit;$('bBreak').onclick=startBreak;$('bStartBreak').onclick=startBreak;
 $('bSnooze').onclick=()=>startSit(SNOOZE());$('bEndBreak').onclick=()=>{beep(660,.12,.5);finishBreak()};$('bRest').onclick=rest;$('bNext').onclick=next;$('bSkip').onclick=next;$('bAgain').onclick=()=>startSit();
-renderDur();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+renderDur();renderVoice();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
