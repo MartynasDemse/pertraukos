@@ -33,10 +33,12 @@ section{display:flex;flex-direction:column;gap:16px}.dur button:disabled{opacity
 </section>
 <section id="vAlarm" class="hidden"><div class="card alarm"><div class="emo">⏰</div><div style="font-size:1.6rem;font-weight:600">Laikas pertraukai!</div></div>
  <button class="big" id="bStartBreak">Pertrauka</button><button class="sec" id="bSnooze">Atidėti 5 min</button></section>
+<section id="vIntro" class="hidden"><div class="card"><div class="emo">🌿</div><h2>Laikas pertraukai</h2><div class="mu" id="introLbl"></div></div>
+ <button class="big" id="bGo">Pradėti</button><button class="sec" id="bIntroBack">Grįžti į darbą</button></section>
 <section id="vEx" class="hidden"><div class="card">
  <div class="mu" id="exN"></div><svg id="exFig" viewBox="25 22 170 182" aria-hidden="true"></svg><h2 id="exT" style="margin:6px 0"></h2>
  <p id="exD" style="font-size:1.15rem;line-height:1.45"></p><div class="time" id="exTime"></div><div class="bar"><i id="pEx"></i></div></div>
- <div class="row"><button class="sec" id="bSkip">Praleisti</button><button class="big" style="padding:18px;font-size:1.3rem" id="bNext">Kitas</button></div>
+ <div class="row"><button class="sec" id="bPrev">◀ Atgal</button><button class="sec" id="bPause">⏸ Pauzė</button><button class="big" style="padding:18px;font-size:1.3rem" id="bNext">Kitas ▶</button></div>
  <button class="sec" id="bEndBreak">Baigti pertrauką</button></section>
 <section id="vDone" class="hidden"><div class="card"><div class="emo">🎉</div><h2>Puiku! Pertrauka baigta.</h2><div class="mu" id="doneLbl"></div></div><button class="big" id="bAgain">Sėdžiu vėl</button><button class="sec" id="bRest">Baigiu darbą</button></section>
 </main><script>
@@ -102,7 +104,7 @@ let mins=+localStorage.getItem('pert_min')||45, end=0, tick=null, wl=null, ac=nu
 const total=()=>TEST?10:mins*60;
 const SNOOZE=()=>TEST?5:300;
 const fmt=s=>{s=Math.max(0,Math.ceil(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
-function show(v){if(v!=='vEx')stopAnim();['vHome','vAlarm','vEx','vDone'].forEach(x=>$(x).classList.toggle('hidden',x!==v))}
+function show(v){if(v!=='vEx')stopAnim();['vHome','vAlarm','vIntro','vEx','vDone'].forEach(x=>$(x).classList.toggle('hidden',x!==v))}
 function audio(){ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();return ac}
 function beep(f=880,d=.15,v=.5,t0=0){try{const a=audio(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime+t0;o.type='square';o.frequency.value=f;
  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.01);g.gain.setValueAtTime(v,t+d-.02);g.gain.linearRampToValueAtTime(0,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.01)}catch(e){}}
@@ -131,17 +133,31 @@ function fire(){stopSit();show('vAlarm');document.title='⏰ Pertrauka!';
  try{if('Notification' in window&&Notification.permission==='granted'){const o={body:'Laikas atsistoti ir pajudėti!',icon:'icon-192.png',vibrate:[400,150,400],requireInteraction:true,tag:'pert'};
   navigator.serviceWorker&&navigator.serviceWorker.controller?navigator.serviceWorker.ready.then(r=>r.showNotification('Pertrauka!',o)):new Notification('Pertrauka!',o)}}catch(e){}}
 function stopAlarm(){clearInterval(alarmInt);alarmInt=null;navigator.vibrate&&navigator.vibrate(0);document.title='Pertraukos'}
-function startBreak(){stopAlarm();stopSit();audio();loadVoice();wake(true);exI=0;showEx()}
-function showEx(){if(exI>=EX.length){clearInterval(tick);exEnd=0;wake(false);[0,.2,.4].forEach((t,i)=>beep(660+i*220,.18,.5,t));finishBreak();return}
- const [e,t,s,d,k]=EX[exI];exDur=TEST?3:s;$('exN').textContent=`${e} Pratimas ${exI+1} iš ${EX.length} · ${s} s`;startAnim(k);say(...(exI===0?['intro',k]:[k]));$('exT').textContent=t;$('exD').textContent=d;
- $('bNext').textContent=exI===EX.length-1?'Baigti':'Kitas';show('vEx');exEnd=Date.now()+exDur*1000;clearInterval(tick);tick=setInterval(updEx,250);updEx()}
-function updEx(){const left=(exEnd-Date.now())/1000;$('exTime').textContent=fmt(left);$('pEx').style.width=(100*(1-left/exDur))+'%';if(left<=0){clearInterval(tick);beep(880,.25,.6);navigator.vibrate&&navigator.vibrate(200);$('exTime').textContent='Atlikta ✓'}}
+// ---- Pertrauka: intro ekranas -> pratimai (balsas, tada laikmatis) -> pabaiga ----
+let tok=0,paused=false,exLeft=0,phase='';// phase: voice | timer | done
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function startBreak(){stopAlarm();stopSit();audio();loadVoice();wake(true);exI=0;showIntro()}
+async function showIntro(){const my=++tok;clearInterval(tick);exEnd=0;setPause(false);
+ const sum=EX.reduce((a,x)=>a+x[2],0);$('introLbl').textContent=`${EX.length} pratimai · apie ${Math.round(sum/60)} min`;show('vIntro');
+ await say('intro');if(my!==tok)return;await sleep(voice==='off'?3000:700);if(my!==tok)return;showEx()}
+async function showEx(){const my=++tok;clearInterval(tick);exEnd=0;setPause(false);
+ if(exI>=EX.length){wake(false);[0,.2,.4].forEach((t,i)=>beep(660+i*220,.18,.5,t));finishBreak();return}
+ const [e,t,s,d,k]=EX[exI];exDur=TEST?3:s;exLeft=exDur;$('exN').textContent=`${e} Pratimas ${exI+1} iš ${EX.length} · ${s} s`;startAnim(k);$('exT').textContent=t;$('exD').textContent=d;
+ $('bPrev').disabled=exI===0;$('bNext').textContent=exI===EX.length-1?'Baigti ✓':'Kitas ▶';$('exTime').textContent=fmt(exDur);$('pEx').style.width='0';show('vEx');
+ phase='voice';await say(k);if(my!==tok)return;runTimer()}
+function runTimer(){phase='timer';exEnd=Date.now()+exLeft*1000;clearInterval(tick);tick=setInterval(updEx,250);updEx()}
+function updEx(){const left=(exEnd-Date.now())/1000;$('exTime').textContent=fmt(left);$('pEx').style.width=(100*(1-left/exDur))+'%';if(left<=0){clearInterval(tick);exEnd=0;phase='done';beep(880,.25,.6);navigator.vibrate&&navigator.vibrate(200);$('exTime').textContent='Atlikta ✓'}}
+function setPause(p){paused=p;$('bPause').textContent=p?'▶ Tęsti':'⏸ Pauzė';$('bPause').classList.toggle('on',p);$('vEx').querySelector('.card').style.opacity=p?.6:1;
+ if(!ac)return;if(p&&ac.state==='running')ac.suspend();else if(!p&&ac.state==='suspended')ac.resume()}
+function togglePause(){if(phase==='done')return;if(!paused){setPause(true);stopAnim();if(phase==='timer'){exLeft=Math.max(0,(exEnd-Date.now())/1000);clearInterval(tick);exEnd=0}}
+ else{setPause(false);startAnim(EX[exI][4]);if(phase==='timer')runTimer()}}
+function prev(){if(exI===0)return;beep(660,.12,.5);exI--;showEx()}
 function clearAuto(){clearInterval(auto);auto=null}
-function finishBreak(){clearInterval(tick);exEnd=0;show('vDone');say('outro');let n=10;const lbl=()=>$('doneLbl').textContent=`Sėdėjimo laikmatis pasileis po ${n} s`;lbl();
+function finishBreak(){tok++;clearInterval(tick);exEnd=0;setPause(false);show('vDone');say('outro');let n=10;const lbl=()=>$('doneLbl').textContent=`Sėdėjimo laikmatis pasileis po ${n} s`;lbl();
  clearAuto();auto=setInterval(()=>{n--;if(n<=0){clearAuto();startSit()}else lbl()},1000)}
-function rest(){clearAuto();stopVoice();stopSit();wake(false);show('vHome')}
+function rest(){tok++;clearAuto();stopVoice();setPause(false);stopSit();wake(false);show('vHome')}
 function next(){beep(660,.12,.5);exI++;showEx()}
 $('bSit').onclick=()=>startSit();$('bStop').onclick=stopSit;$('bBreak').onclick=startBreak;$('bStartBreak').onclick=startBreak;
-$('bSnooze').onclick=()=>startSit(SNOOZE());$('bEndBreak').onclick=()=>{beep(660,.12,.5);finishBreak()};$('bRest').onclick=rest;$('bNext').onclick=next;$('bSkip').onclick=next;$('bAgain').onclick=()=>startSit();
+$('bSnooze').onclick=()=>startSit(SNOOZE());$('bEndBreak').onclick=()=>{beep(660,.12,.5);finishBreak()};$('bRest').onclick=rest;$('bNext').onclick=next;$('bPrev').onclick=prev;$('bPause').onclick=togglePause;$('bGo').onclick=()=>{stopVoice();exI=0;showEx()};$('bIntroBack').onclick=rest;$('bAgain').onclick=()=>startSit();
 renderDur();renderVoice();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
